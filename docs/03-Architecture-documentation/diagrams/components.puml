@@ -1,0 +1,62 @@
+@startuml
+!include common.iuml
+skinparam defaultFontSize 14
+skinparam nodesep 35
+skinparam ranksep 55
+
+package "METOS Connect (Flutter application)" {
+  package "Presentation layer" as PL {
+    component [Scan &\nConnect UI] as UIscan
+    component [Station\nDashboard UI] as UIdash
+    component [Configuration\nUI] as UIconf
+    component [Logs &\nDiagnostics UI] as UIlogs
+    component [Signal\nAnalyzer UI] as UIsig
+    component [Data\nUpload UI] as UIsync
+  }
+  package "Application & domain layer" as AL {
+    component [State Controllers (Riverpod)] as Ctrl
+    component [Use Cases] as UC
+    component [Domain Models] as DM
+    component [Signal Analyzer\n(RSSI filter, path-loss model)] as SA
+  }
+  interface "IStationRepository" as IRepo
+  interface "ISignalAnalyzer" as ISA
+  interface "ILocalStore" as IStore
+  interface "ISyncService" as ISync
+  package "Infrastructure layer" as IL {
+    component [BLE Station Repository\n(connection manager,\nprotocol codec, RSSI stream)] as BLE
+    component [Simulated Station\nRepository (demo mode)] as SIM
+    component [Local Storage\n(drift / SQLite)] as DB
+    component [Sync Module\n(dio REST client)] as SYNC
+  }
+}
+interface "BLE GATT service" as IGATT
+interface "REST API" as IREST
+component [METOS 5 firmware] <<external>> as FW #F2F2F2
+component [FieldClimate API] <<external>> as FCAPI #F2F2F2
+
+UIscan .down.> Ctrl
+UIdash .down.> Ctrl
+UIconf .down.> Ctrl
+UIlogs .down.> Ctrl
+UIsig .down.> Ctrl
+UIsync .down.> Ctrl
+Ctrl .down.> UC
+UC .left.> DM : <<use>>
+UC .right.> ISA : <<use>>
+SA -up- ISA
+
+UC .down.> IRepo : <<use>>
+UC .down.> IStore : <<use>>
+UC .down.> ISync : <<use>>
+BLE -up- IRepo
+SIM -up- IRepo
+DB -up- IStore
+SYNC -up- ISync
+SYNC .left.> IStore : <<use>>
+
+BLE .down.> IGATT : <<use>>
+SYNC .down.> IREST : <<use>>
+FW -up- IGATT
+FCAPI -up- IREST
+@enduml

@@ -1,0 +1,25 @@
+@startuml
+!include common.iuml
+left to right direction
+actor "Field service\ntechnician" as T
+actor "Distribution\npartner" as D
+actor "Grower /\nfarm manager" as G
+actor "Reviewer\n(no hardware)" as R
+
+rectangle "<<system>>\nMETOS Connect\n(Flutter mobile app,\nAndroid / iOS)" as App #E8F5F1
+
+node "<<device>>\nMETOS 5 weather station\n(BLE GATT peripheral)" as S
+cloud "<<external system>>\nFieldClimate platform\n(REST API)" as FC
+node "<<device>>\nOther BLE devices\n(test build only)" as O
+node "<<platform>>\nMobile OS\n(BLE stack, permissions, storage)" as OS
+
+T --> App : commissions,\nconfigures, diagnoses
+D --> App : commissions,\nconfigures
+G --> App : collects data,\nchecks station
+R --> App : evaluates in\ndemo mode
+
+App --> S : BLE GATT: system info, sensors,\nconfiguration, logs, measurements
+App --> FC : HTTPS: upload collected\ndata (store-and-forward)
+App ..> O : BLE advertising:\nRSSI only (no connection)
+App ..> OS : uses
+@enduml

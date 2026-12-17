@@ -1,0 +1,38 @@
+skinparam dpi 220
+skinparam defaultFontName Arial
+skinparam defaultFontSize 12
+skinparam shadowing false
+skinparam backgroundColor white
+skinparam componentStyle uml2
+skinparam ArrowColor #333333
+skinparam ArrowFontSize 10
+skinparam component {
+  BackgroundColor #E8F5F1
+  BorderColor #0A876A
+  BorderThickness 1.4
+}
+skinparam interface {
+  BackgroundColor white
+  BorderColor #333333
+}
+skinparam package {
+  BorderColor #888888
+  BackgroundColor #FBFBFB
+  FontSize 12
+}
+skinparam node {
+  BackgroundColor #F2F2F2
+  BorderColor #333333
+}
+skinparam cloud {
+  BackgroundColor #F2F2F2
+  BorderColor #333333
+}
+skinparam actor {
+  BorderColor #333333
+  BackgroundColor white
+}
+skinparam rectangle {
+  BorderColor #0A876A
+  BorderThickness 1.6
+}
