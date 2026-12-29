@@ -1,30 +1,34 @@
-// This is a basic Flutter widget test.
-//
-// To perform an interaction with a widget in your test, use the WidgetTester
-// utility in the flutter_test package. For example, you can send tap and scroll
-// gestures. You can also use WidgetTester to find child widgets in the widget
-// tree, read text, and verify that the values of widget properties are correct.
+// Signal analyzer with the demo station: readings arrive once per second and
+// a distance estimate is shown.
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-
-import 'package:metos_connect/main.dart';
+import 'package:metos_connect/data/demo/simulated_station_repository.dart';
+import 'package:metos_connect/ui/common/common_widgets.dart';
+import 'package:metos_connect/ui/signal/signal_analyzer_screen.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
-  testWidgets('Counter increments smoke test', (WidgetTester tester) async {
-    // Build our app and trigger a frame.
-    await tester.pumpWidget(const MyApp());
+  testWidgets('signal analyzer shows a distance estimate', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final repo = SimulatedStationRepository(
+        seed: 3, latency: Duration.zero, connectStep: Duration.zero);
+    await tester.runAsync(repo.connect);
 
-    // Verify that our counter starts at 0.
-    expect(find.text('0'), findsOneWidget);
-    expect(find.text('1'), findsNothing);
+    await tester.pumpWidget(MaterialApp(
+      scaffoldMessengerKey: messengerKey,
+      home: SignalAnalyzerScreen.connected(station: repo, deviceName: 'METOS5-DEMO'),
+    ));
+    expect(find.text('Waiting for the first reading…'), findsOneWidget);
 
-    // Tap the '+' icon and trigger a frame.
-    await tester.tap(find.byIcon(Icons.add));
-    await tester.pump();
+    for (var i = 0; i < 5; i++) {
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump(const Duration(milliseconds: 50)); // simulated RSSI read
+    }
+    expect(find.text('Estimated distance'), findsOneWidget);
+    expect(find.textContaining('≈ '), findsOneWidget);
 
-    // Verify that our counter has incremented.
-    expect(find.text('0'), findsNothing);
-    expect(find.text('1'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(seconds: 2));
   });
 }
