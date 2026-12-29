@@ -19,6 +19,9 @@ jobs:
       - uses: subosito/flutter-action@v2
         if: steps.project.outputs.exists == 'true'
         with:
+          # Pinned to the version used for development. Newer stable releases
+          # deprecate package:flutter/material.dart (moved to material_ui).
+          flutter-version: 3.41.4
           channel: stable
           cache: true
 
