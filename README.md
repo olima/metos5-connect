@@ -10,34 +10,43 @@ The project is developed as the portfolio for the course *Project: Software Engi
 
 | Feature | Requirement | Status |
 |---|---|---|
-| Scan for nearby devices and connect to a METOS station | FR-01, FR-02 | planned |
-| System information and sensor overview with live readings | FR-03, FR-04 | planned |
-| Configuration of intervals, cellular (APN) and LoRa settings, time sync | FR-05 | planned |
+| Scan for nearby devices and connect to a METOS station | FR-01, FR-02 | implemented |
+| System information and sensor overview, sensor test | FR-03, FR-04 | implemented |
+| Sensor settings, LTE/WiFi configuration, factory reset, restart | FR-05 | implemented |
+| Rebuild the sensor map after changing sensor settings | FR-05 | implemented (firmware with command 0x0E) |
 | Log retrieval and diagnostics | FR-06, FR-07 | planned |
-| Demo mode with a simulated station (no hardware needed) | FR-08 | planned |
-| Signal analyzer: live RSSI and distance estimation | FR-11 | planned |
+| Demo mode with a simulated station (no hardware needed) | FR-08 | implemented |
+| Signal analyzer: live RSSI, filtering, distance estimation with calibration | FR-11 | implemented (field test pending) |
 | Offline data collection with store-and-forward upload | FR-09 | planned |
 
 The full list of user stories is in [docs/02-Requirements/requirements.md](docs/02-Requirements/requirements.md).
 
-## Build flavors
+## Scan filter (test build / store build)
 
-| Flavor | Scan list | Purpose |
+| Build | Scan list | Command |
 |---|---|---|
-| `test` | all nearby BLE devices (METOS devices marked and sorted to the top) | portfolio deliverable (.apk), testing the scan and signal analyzer without a METOS station |
-| `release` | METOS devices only | store release |
+| test (default) | all nearby BLE devices; METOS stations marked, "METOS only" filter chip | `flutter run` / `flutter build apk` |
+| store | METOS devices only | `flutter build apk --release --dart-define=METOS_ONLY=true` |
+
+See [ADR-0003](docs/03-Architecture-documentation/adr/0003-build-flavors-scan-filter.md).
 
 ## Repository structure
 
 ```
+lib/
+  app/        theme, colors
+  domain/     models, StationRepository interface, signal analysis (pure Dart)
+  data/       protocol codec + request layer, BLE adapter (universal_ble),
+              demo station, local storage
+  ui/         screens: scan, station, sensors, configuration, signal analyzer
+test/         unit and widget tests (no Bluetooth needed)
+prototype/    reference copy of the author's 2026 prototype code (not built)
 docs/
   01-Project-management/         project profile, plan, phase submissions
   02-Requirements/               user stories, non-functional requirements, glossary
-  03-Architecture-documentation/ UML diagrams (PlantUML sources), architecture description, decision records
+  03-Architecture-documentation/ UML diagrams (PlantUML sources), architecture, decision records
 .github/workflows/               CI pipeline (static analysis and tests on every push)
 ```
-
-The application source code (`lib/`, `test/`, platform folders) is added in the development phase.
 
 ## Documentation
 
@@ -47,7 +56,34 @@ The application source code (`lib/`, `test/`, platform folders) is added in the 
 
 ## Installation and running
 
-Installation and run instructions (Android .apk and building from source) will be added together with the first release.
+### Requirements
+
+- Flutter 3.41 (Dart 3.11) or newer, Android SDK 36
+- Android phone with Bluetooth LE, or an iPhone (the iOS build needs a Mac with Xcode)
+- A METOS 5 station with BLE firmware 2.09 or newer — **or the demo station** built into the app
+
+### Run from source
+
+```
+flutter pub get
+flutter test              # unit and widget tests
+flutter run               # on a connected phone (USB debugging on)
+```
+
+### Build the Android app (.apk)
+
+```
+flutter build apk --release
+# -> build/app/outputs/flutter-apk/app-release.apk
+```
+
+### First steps in the app
+
+1. Allow "Nearby devices" (Bluetooth) when asked.
+2. Tap **Demo station** to try all functions without hardware, or tap a device marked **METOS**.
+3. The station advertises about every 10 s to save energy; connecting can take 10–25 s and several attempts — the app retries automatically.
+4. In the station screen: station info, sensor list, sensor test, sensor settings, LTE/WiFi configuration, signal analyzer, restart.
+5. Signal analyzer: hold the phone 1 m from the station and tap **At 1 m** once to calibrate the distance estimate.
 
 ## Author
 

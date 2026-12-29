@@ -1,6 +1,6 @@
-# ADR-0003: Build flavors for the scan filter
+# ADR-0003: Build-time switch for the scan filter
 
-- **Status:** accepted
+- **Status:** accepted (amended 2026-12-28)
 - **Date:** 2026-12-13
 - **Related requirements:** FR-01, FR-11
 
@@ -16,9 +16,18 @@ The published app should only list METOS devices. For the portfolio and for test
 
 ## Decision
 
-Option 1. The `test` flavor shows all BLE devices (METOS devices marked and sorted to the top); the `release` flavor filters by the advertised METOS service UUID and device name. Devices that are not METOS stations can be analyzed (RSSI) but not connected.
+Option 1. The test build shows all BLE devices (METOS devices marked, a "METOS only" chip filters the list); the release build filters by the advertised name prefix `METOS`, already in the operating system's scan filter. Devices that are not METOS stations can be analyzed (RSSI) but not connected.
+
+**Amendment (development phase):** the two builds differ in one boolean only. Instead of Gradle product flavors plus Xcode schemes, the switch is a Dart compile-time constant:
+
+```
+flutter run                                       # test build: all devices
+flutter build apk --release --dart-define=METOS_ONLY=true   # store build
+```
+
+(`kMetosOnlyBuild` in `lib/data/ble/station_scanner.dart`). This keeps the Android and iOS projects at their defaults and gives the same result. Real flavors can still be introduced later if the store build needs a different app id or icon.
 
 ## Consequences
 
-- The CI pipeline builds and tests both flavors.
-- The portfolio .apk is built from the `test` flavor.
+- The portfolio .apk is built without the define (all devices).
+- The CI pipeline runs the tests once; the filter logic is a pure function and covered by unit tests.
