@@ -2,7 +2,7 @@ name: metos_connect
 description: "METOS Connect — commissioning, configuration and diagnosis of METOS 5 weather stations over Bluetooth LE."
 publish_to: 'none'
 
-version: 0.2.0+2
+version: 0.3.0+3
 
 environment:
   sdk: ^3.11.1
@@ -24,3 +24,18 @@ flutter:
   uses-material-design: true
   assets:
     - assets/metos_logo_white.png
+    - assets/fonts/inter/OFL.txt
+  # Inter 4.1 (SIL Open Font License 1.1), bundled so the app works offline.
+  fonts:
+    - family: Inter
+      fonts:
+        - asset: assets/fonts/inter/Inter-Regular.ttf
+          weight: 400
+        - asset: assets/fonts/inter/Inter-Medium.ttf
+          weight: 500
+        - asset: assets/fonts/inter/Inter-SemiBold.ttf
+          weight: 600
+        - asset: assets/fonts/inter/Inter-Bold.ttf
+          weight: 700
+        - asset: assets/fonts/inter/Inter-ExtraBold.ttf
+          weight: 800
