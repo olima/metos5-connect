@@ -3,7 +3,7 @@ import '../../domain/models/models.dart';
 import '../../domain/station_repository.dart';
 import '../common/common_widgets.dart';
 
-/// Asks the technician, rebuilds the station's sensor map (NEW_SENS_CFG) and
+/// Asks the technician, rebuilds the device's sensor map (NEW_SENS_CFG) and
 /// shows the result. Returns true if the map was rebuilt.
 ///
 /// The station logs data and builds its sensor list from this map. Changing
@@ -12,13 +12,13 @@ import '../common/common_widgets.dart';
 Future<bool> rebuildSensorMap(BuildContext context, StationRepository station,
     {bool afterSave = false}) async {
   final intro = afterSave
-      ? 'The settings are saved, but the station keeps its current sensor map '
+      ? 'The settings are saved, but the device keeps its current sensor map '
           '(the sensors it logs and lists) until the map is rebuilt.\n\n'
       : '';
   final ok = await confirm(
     context,
     title: afterSave ? 'Apply to the sensor map?' : 'Rebuild sensor map?',
-    message: '${intro}The station checks all inputs and rebuilds the list of '
+    message: '${intro}The device checks all inputs and rebuilds the list of '
         'logged sensors. This can take up to a minute.\n\n'
         'If the connected sensors changed, records that were not uploaded '
         'yet are discarded.',
@@ -38,7 +38,7 @@ Future<bool> rebuildSensorMap(BuildContext context, StationRepository station,
           SizedBox(width: 20),
           Expanded(
             child: Text('Rebuilding the sensor map…\n'
-                'The station is checking all inputs.'),
+                'The device is checking all inputs.'),
           ),
         ]),
       ),

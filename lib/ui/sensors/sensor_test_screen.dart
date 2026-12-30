@@ -1,618 +1,300 @@
+// FR-04 Sensor test: the device measures every input now and sends the values.
+//
+// Layout: canvas board "Sensor test". The summary comes first, then what needs
+// attention (errors, sensors not in the sensor map yet), then the readings.
+// The test does not use the sensor map, so a sensor found here but missing
+// from the sensor list is offered for a sensor map rebuild.
+
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+
+import '../../app/theme.dart';
 import '../../domain/models/models.dart';
 import '../../domain/station_repository.dart';
-import '../../app/theme.dart';
 import '../common/common_widgets.dart';
+import 'sensor_format.dart';
+import 'sensor_map_flow.dart';
 
 class SensorTestScreen extends StatefulWidget {
   final StationRepository station;
-
-  const SensorTestScreen({
-    super.key,
-    required this.station,
-  });
+  const SensorTestScreen({super.key, required this.station});
 
   @override
   State<SensorTestScreen> createState() => _SensorTestScreenState();
 }
 
-class _SensorTestScreenState extends State<SensorTestScreen>
-    with SingleTickerProviderStateMixin {
-  List<SensorMeas> _measurements = [];
-  bool             _isLoading    = false;
-  bool             _hasRun       = false;
-
-  late AnimationController _pulseController;
-  late Animation<double>   _pulseAnimation;
+class _SensorTestScreenState extends State<SensorTestScreen> {
+  List<SensorMeas> _values = [];
+  Set<int>? _mappedChannels; // channels in the sensor map (sensor list)
+  bool _running = false;
+  String? _error;
+  Duration? _took;
+  final Stopwatch _sw = Stopwatch();
+  Timer? _tick;
 
   @override
   void initState() {
     super.initState();
-    _pulseController = AnimationController(
-      vsync: this,
-      duration: const Duration(seconds: 1),
-    )..repeat(reverse: true);
-    _pulseAnimation = Tween<double>(begin: 0.85, end: 1.0).animate(
-      CurvedAnimation(parent: _pulseController, curve: Curves.easeInOut),
-    );
+    _run();
   }
 
   @override
   void dispose() {
-    _pulseController.dispose();
+    _tick?.cancel();
     super.dispose();
   }
 
-  // ── Helpers ───────────────────────────────────────────────────────────────
-
-  String _formatUnit(SensorMeas meas) => meas.unit;
-
-  String _formatShortName(SensorMeas meas) =>
-      meas.shortName.isNotEmpty
-          ? meas.shortName
-          : "0x${meas.sensCode.toRadixString(16).toUpperCase()}";
-
-  String _formatValue(SensorMeas meas) {
-    if (!meas.isOk) return "--";
-    final divFactor = meas.divFactor.clamp(1, 100000);
-    if (divFactor > 1) {
-      final divided = meas.rawValue / divFactor;
-      int decimals = 0;
-      int d = divFactor;
-      while (d >= 10) { d ~/= 10; decimals++; }
-      return divided.toStringAsFixed(decimals);
-    }
-    return meas.rawValue.toString();
-  }
-
-  // Detect battery sensor by sensCode 0x0007
-  bool _isBattery(SensorMeas meas) => meas.sensCode == 0x0007;
-
-  // Detect solar panel by sensCode 0x001E
-  bool _isSolar(SensorMeas meas) => meas.sensCode == 0x001E;
-
-  // Detect temperature/humidity by unit
-  bool _isGauge(SensorMeas meas) =>
-      meas.unit.contains('C') ||
-      meas.unit.contains('%') ||
-      meas.unit.contains('RH');
-
-  // ── Actions ───────────────────────────────────────────────────────────────
-
-  Future<void> _runTest() async {
-    setState(() { _isLoading = true; _measurements = []; });
-    _pulseController.repeat(reverse: true);
+  Future<void> _run() async {
+    setState(() {
+      _running = true;
+      _error = null;
+      _values = [];
+    });
+    _sw
+      ..reset()
+      ..start();
+    _tick?.cancel();
+    _tick = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (mounted) setState(() {});
+    });
     try {
-      final measurements = await widget.station.runSensorTest();
-      _pulseController.stop();
-      _pulseController.reset();
+      final values = await widget.station.runSensorTest();
+      _took = _sw.elapsed;
       if (!mounted) return;
-      if (measurements.isEmpty) {
-        showStatus("The station returned no measurements", success: false);
-        Navigator.pop(context);
-        return;
-      }
-      setState(() {
-        _measurements = measurements;
-        _isLoading    = false;
-        _hasRun       = true;
-      });
+      setState(() => _values = values);
+      _loadMap();
     } catch (e) {
-      _pulseController.stop();
-      _pulseController.reset();
-      showStatus("Sensor test: $e", success: false);
-      if (mounted) Navigator.pop(context);
+      if (mounted) setState(() => _error = '$e');
+    } finally {
+      _sw.stop();
+      _tick?.cancel();
+      if (mounted) setState(() => _running = false);
     }
   }
 
-  // ── Value widgets ─────────────────────────────────────────────────────────
-
-  Widget _buildBatteryWidget(SensorMeas meas, bool isDark) {
-    final mv   = meas.rawValue;
-    final pct  = batteryPercent(mv);
-    final color = batteryColor(pct);
-    final fillW = (pct / 100 * 26).round();
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.end,
-      children: [
-        // Battery icon
-        SizedBox(
-          width: 38,
-          height: 20,
-          child: Stack(
-            children: [
-              // Body
-              Positioned(
-                left: 0, top: 2,
-                child: Container(
-                  width: 33,
-                  height: 16,
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(3),
-                    border: Border.all(color: color, width: 1.5),
-                  ),
-                ),
-              ),
-              // Tip
-              Positioned(
-                right: 0, top: 7,
-                child: Container(
-                  width: 3,
-                  height: 6,
-                  decoration: BoxDecoration(
-                    color: color,
-                    borderRadius: const BorderRadius.only(
-                      topRight: Radius.circular(2),
-                      bottomRight: Radius.circular(2),
-                    ),
-                  ),
-                ),
-              ),
-              // Fill
-              Positioned(
-                left: 2, top: 4,
-                child: Container(
-                  width: fillW.toDouble(),
-                  height: 12,
-                  decoration: BoxDecoration(
-                    color: color,
-                    borderRadius: BorderRadius.circular(1.5),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 3),
-        Text(
-          "$pct%",
-          style: TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.w700,
-              color: color),
-        ),
-        Text(
-          "$mv mV",
-          style: TextStyle(
-              fontSize: 9,
-              color: isDark ? kTextMutedDark : kTextMutedLight),
-        ),
-      ],
-    );
+  /// The sensor list tells which channels the device logs (its sensor map).
+  Future<void> _loadMap() async {
+    try {
+      final list = await widget.station.getSensorList();
+      if (mounted) setState(() => _mappedChannels = {for (final s in list) s.channel});
+    } catch (_) {
+      // Without the list the comparison is just not shown.
+    }
   }
 
-  Widget _buildSolarWidget(SensorMeas meas, bool isDark) {
-    final mv    = meas.rawValue;
-    final pct   = solarPercent(mv);
-    final color = solarColor(pct);
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.end,
-      children: [
-        Text(
-          "$pct%",
-          style: TextStyle(
-              fontSize: 16,
-              fontWeight: FontWeight.w700,
-              color: color),
-        ),
-        Text(
-          "$mv mV",
-          style: TextStyle(
-              fontSize: 9,
-              color: isDark ? kTextMutedDark : kTextMutedLight),
-        ),
-        const SizedBox(height: 4),
-        Container(
-          width: 64,
-          height: 5,
-          decoration: BoxDecoration(
-            color: isDark ? kBorderDark : kBorderLight,
-            borderRadius: BorderRadius.circular(3),
-          ),
-          child: FractionallySizedBox(
-            alignment: Alignment.centerLeft,
-            widthFactor: pct / 100,
-            child: Container(
-              decoration: BoxDecoration(
-                color: color,
-                borderRadius: BorderRadius.circular(3),
-              ),
-            ),
-          ),
-        ),
-      ],
-    );
+  Future<void> _rebuildMap() async {
+    if (await rebuildSensorMap(context, widget.station) && mounted) {
+      setState(() => _mappedChannels = null);
+      await _loadMap();
+    }
   }
-
-  Widget _buildGaugeWidget(SensorMeas meas, bool isDark) {
-    final green = isDark ? kMetosGreenDark : kMetosGreen;
-    final track = isDark ? kBorderDark : kBorderLight;
-    final value = _formatValue(meas);
-    final unit  = _formatUnit(meas);
-
-    return SizedBox(
-      width: 56,
-      height: 38,
-      child: CustomPaint(
-        painter: _GaugePainter(
-          progress: 0.6,
-          color: green,
-          trackColor: track,
-        ),
-        child: Center(
-          child: Padding(
-            padding: const EdgeInsets.only(top: 12),
-            child: RichText(
-              text: TextSpan(
-                children: [
-                  TextSpan(
-                    text: value,
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w700,
-                      color: green,
-                    ),
-                  ),
-                  TextSpan(
-                    text: unit.isNotEmpty ? unit : "",
-                    style: TextStyle(
-                      fontSize: 8,
-                      color: isDark ? kTextMutedDark : kTextMutedLight,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildDefaultValueWidget(SensorMeas meas, bool isDark) {
-    final green = isDark ? kMetosGreenDark : kMetosGreen;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.end,
-      children: [
-        RichText(
-          text: TextSpan(
-            children: [
-              TextSpan(
-                text: _formatValue(meas),
-                style: TextStyle(
-                  fontSize: 16,
-                  fontWeight: FontWeight.w700,
-                  color: green,
-                ),
-              ),
-              TextSpan(
-                text: "  ${_formatUnit(meas)}",
-                style: TextStyle(
-                  fontSize: 10,
-                  color: isDark ? kTextMutedDark : kTextMutedLight,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ],
-    );
-  }
-
-  // ── Card ──────────────────────────────────────────────────────────────────
-
-  Widget _buildMeasCard(SensorMeas meas) {
-    final isDark     = Theme.of(context).brightness == Brightness.dark;
-    final green      = isDark ? kMetosGreenDark : kMetosGreen;
-    final statusColor = meas.isOk ? green : kColorBad;
-    final typeLabel  = meas.valueType < kValueTypeLabel.length
-        ? kValueTypeLabel[meas.valueType]
-        : "?";
-
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-        child: Row(
-          children: [
-            // Channel badge
-            Container(
-              width: 42,
-              height: 42,
-              decoration: BoxDecoration(
-                color: meas.isOk
-                    ? (isDark ? kBadgeBgDark : kBadgeBgLight)
-                    : kColorBad.withValues(alpha: 0.1),
-                borderRadius: BorderRadius.circular(10),
-              ),
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Text("CH",
-                      style: TextStyle(
-                          fontSize: 7,
-                          fontWeight: FontWeight.w700,
-                          color: statusColor)),
-                  Text("${meas.channel}",
-                      style: TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w700,
-                          color: statusColor)),
-                ],
-              ),
-            ),
-            const SizedBox(width: 12),
-
-            // Name + type badge
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    _formatShortName(meas),
-                    style: TextStyle(
-                      fontWeight: FontWeight.w600,
-                      fontSize: 13,
-                      color: isDark ? kTextPrimaryDark : kTextPrimaryLight,
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 6, vertical: 2),
-                    decoration: BoxDecoration(
-                      color: green.withValues(alpha: 0.1),
-                      borderRadius: BorderRadius.circular(4),
-                    ),
-                    child: Text(
-                      typeLabel,
-                      style: TextStyle(
-                        fontSize: 9,
-                        fontWeight: FontWeight.w700,
-                        color: green,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-
-            // Value widget
-            if (!meas.isOk)
-              Text("Error",
-                  style: TextStyle(
-                      color: kColorBad, fontWeight: FontWeight.w700))
-            else if (_isBattery(meas))
-              _buildBatteryWidget(meas, isDark)
-            else if (_isSolar(meas))
-              _buildSolarWidget(meas, isDark)
-            else if (_isGauge(meas))
-              _buildGaugeWidget(meas, isDark)
-            else
-              _buildDefaultValueWidget(meas, isDark),
-          ],
-        ),
-      ),
-    );
-  }
-
-  // ── States ────────────────────────────────────────────────────────────────
-
-  Widget _buildLoadingView() {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final green  = isDark ? kMetosGreenDark : kMetosGreen;
-    return Center(
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          ScaleTransition(
-            scale: _pulseAnimation,
-            child: Container(
-              width: 80,
-              height: 80,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: green.withValues(alpha: 0.1),
-                border: Border.all(color: green, width: 2),
-              ),
-              child: Icon(Icons.sensors, color: green, size: 36),
-            ),
-          ),
-          const SizedBox(height: 24),
-          Text(
-            "Running sensor test...",
-            style: TextStyle(
-                fontSize: 15,
-                fontWeight: FontWeight.w500,
-                color: green),
-          ),
-          const SizedBox(height: 6),
-          Text(
-            "This may take a few seconds",
-            style: TextStyle(
-                fontSize: 12,
-                color: isDark ? kTextMutedDark : kTextMutedLight),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildIdleView() {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    return Center(
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Icon(Icons.biotech,
-              size: 72,
-              color: isDark ? kTextMutedDark : kInactiveLight),
-          const SizedBox(height: 16),
-          Text(
-            "No test results yet",
-            style: TextStyle(
-                fontSize: 15,
-                color: isDark ? kTextMutedDark : kTextMutedLight),
-          ),
-          const SizedBox(height: 6),
-          Text(
-            "Press START TEST to measure all sensors",
-            style: TextStyle(
-                fontSize: 12,
-                color: isDark ? kTextMutedDark : kTextMutedLight),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildResultsView() {
-    final isDark     = Theme.of(context).brightness == Brightness.dark;
-    final errorCount = _measurements.where((m) => !m.isOk).length;
-
-    return Column(
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(20, 10, 20, 4),
-          child: Row(
-            children: [
-              Text(
-                "${_measurements.length} measurement${_measurements.length != 1 ? 's' : ''}",
-                style: TextStyle(
-                  fontSize: 9,
-                  fontWeight: FontWeight.w700,
-                  letterSpacing: 1.2,
-                  color: isDark ? kTextMutedDark : kTextMutedLight,
-                ),
-              ),
-              const Spacer(),
-              if (errorCount > 0)
-                Text(
-                  "$errorCount error${errorCount != 1 ? 's' : ''}",
-                  style: const TextStyle(
-                      fontSize: 9,
-                      fontWeight: FontWeight.w700,
-                      color: kColorBad),
-                ),
-            ],
-          ),
-        ),
-        Expanded(
-          child: ListView.builder(
-            padding: const EdgeInsets.only(top: 4, bottom: 100),
-            itemCount: _measurements.length,
-            itemBuilder: (_, i) => _buildMeasCard(_measurements[i]),
-          ),
-        ),
-      ],
-    );
-  }
-
-  // ── Build ─────────────────────────────────────────────────────────────────
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-
     return Scaffold(
-      appBar: AppBar(
-        title: Image.asset(
-          kLogoAsset,
-          height: 28,
-        ),
-        iconTheme: IconThemeData(
-            color: isDark ? kMetosGreenDark : Colors.white),
-        actions: [
-          Padding(
-            padding: const EdgeInsets.only(right: 12),
-            child: GestureDetector(
-              onTap: () => themeNotifier.toggle(),
-              child: AnimatedSwitcher(
-                duration: const Duration(milliseconds: 300),
-                child: Icon(
-                  isDark ? Icons.light_mode : Icons.dark_mode,
-                  key: ValueKey(isDark),
-                  color: isDark ? kMetosGreenDark : Colors.white,
-                  size: 22,
-                ),
+      appBar: McTopBar(
+        leading: const BackPill('Device'),
+        title: 'Sensor test',
+        trailing: [
+          if (widget.station.isSimulated) const DemoTag(),
+          if (!_running)
+            OutlinedButton.icon(
+              onPressed: _run,
+              icon: const Icon(Icons.refresh, size: 18),
+              label: const Text('Run again'),
+              style: OutlinedButton.styleFrom(
+                foregroundColor: context.mc.brand,
+                minimumSize: const Size(44, 40),
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(McRadius.control)),
+                textStyle: const TextStyle(fontFamily: 'Inter', fontSize: 14, fontWeight: FontWeight.w600),
               ),
             ),
-          ),
         ],
       ),
-      body: _isLoading
-          ? _buildLoadingView()
-          : !_hasRun
-              ? _buildIdleView()
-              : _buildResultsView(),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: _isLoading ? null : _runTest,
-        backgroundColor: _isLoading ? Colors.grey : kMetosGreen,
-        icon: _isLoading
-            ? const SizedBox(
-                width: 18,
-                height: 18,
-                child: CircularProgressIndicator(
-                    strokeWidth: 2, color: Colors.white))
-            : const Icon(Icons.play_arrow, color: Colors.white),
-        label: Text(
-          _isLoading ? "TESTING..." : _hasRun ? "RUN AGAIN" : "START TEST",
-          style: const TextStyle(
-            color: Colors.white,
-            fontWeight: FontWeight.bold,
-            letterSpacing: 1.2,
-          ),
-        ),
+      body: _running
+          ? _measuring()
+          : _error != null
+              ? _failed()
+              : _results(),
+    );
+  }
+
+  Widget _measuring() {
+    final c = context.mc;
+    final s = _sw.elapsed.inSeconds;
+    return ListView(padding: const EdgeInsets.fromLTRB(16, 8, 16, 24), children: [
+      McCard(
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text('Measuring every input…', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: c.text)),
+          const SizedBox(height: 4),
+          Text('$s s · up to 1 min with SDI-12 probes',
+              style: kTabular.copyWith(fontSize: 13, color: c.textMuted)),
+          const SizedBox(height: 14),
+          const LinearProgressIndicator(minHeight: 4),
+        ]),
       ),
-      floatingActionButtonLocation: FloatingActionButtonLocation.centerFloat,
-    );
-  }
-}
-
-// ── Gauge painter ─────────────────────────────────────────────────────────────
-class _GaugePainter extends CustomPainter {
-  final double progress;
-  final Color  color;
-  final Color  trackColor;
-
-  const _GaugePainter({
-    required this.progress,
-    required this.color,
-    required this.trackColor,
-  });
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final cx     = size.width / 2;
-    final cy     = size.height - 2;
-    final radius = size.width / 2 - 3;
-    const startAngle = 3.14159;
-    const sweepAngle = 3.14159;
-
-    final trackPaint = Paint()
-      ..color       = trackColor
-      ..style       = PaintingStyle.stroke
-      ..strokeWidth = 4
-      ..strokeCap   = StrokeCap.round;
-
-    final fillPaint = Paint()
-      ..color       = color
-      ..style       = PaintingStyle.stroke
-      ..strokeWidth = 4
-      ..strokeCap   = StrokeCap.round;
-
-    canvas.drawArc(
-      Rect.fromCircle(center: Offset(cx, cy), radius: radius),
-      startAngle, sweepAngle, false, trackPaint,
-    );
-    canvas.drawArc(
-      Rect.fromCircle(center: Offset(cx, cy), radius: radius),
-      startAngle, sweepAngle * progress, false, fillPaint,
-    );
+      const SizedBox(height: 12),
+      // Skeleton rows in the final shape.
+      ListBox(children: [
+        for (var i = 0; i < 5; i++)
+          SizedBox(
+            height: 48,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14),
+              child: Row(children: [
+                Container(width: 120, height: 12, decoration: _skel(c)),
+                const Spacer(),
+                Container(width: 60, height: 12, decoration: _skel(c)),
+              ]),
+            ),
+          ),
+      ]),
+    ]);
   }
 
-  @override
-  bool shouldRepaint(_GaugePainter old) =>
-      old.progress != progress || old.color != color;
+  BoxDecoration _skel(MetosColors c) =>
+      BoxDecoration(color: c.borderSubtle, borderRadius: BorderRadius.circular(6));
+
+  Widget _failed() => ListView(padding: const EdgeInsets.fromLTRB(16, 8, 16, 24), children: [
+        StateCard(
+          tone: Tone.error,
+          icon: Icons.error_outline,
+          title: 'Sensor test failed.',
+          message: _error,
+          actionLabel: 'Try again',
+          onAction: _run,
+        ),
+      ]);
+
+  Widget _results() {
+    final c = context.mc;
+    if (_values.isEmpty) {
+      return ListView(padding: const EdgeInsets.fromLTRB(16, 8, 16, 24), children: const [
+        StateCard(
+          tone: Tone.neutral,
+          icon: Icons.sensors_off,
+          title: 'No values.',
+          message: 'The device found no sensor on its inputs.',
+        ),
+      ]);
+    }
+
+    final ok = _values.where((v) => v.isOk).toList();
+    final errors = _values.where((v) => v.status == 2).toList();
+    final unavailable = _values.where((v) => v.status == 1).toList();
+    final mapped = _mappedChannels;
+    final notMapped = mapped == null ? <SensorMeas>[] : ok.where((v) => !mapped.contains(v.channel)).toList();
+    final power = ok.where((v) => isPowerSensor(v.sensCode)).toList();
+    final readings = ok.where((v) => !isPowerSensor(v.sensCode)).toList();
+    final took = _took == null ? '' : ' · took ${_took!.inSeconds} s';
+
+    return ListView(padding: const EdgeInsets.fromLTRB(16, 8, 16, 24), children: [
+      McCard(
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text('${ok.length} of ${_values.length} values OK',
+              style: kTabular.copyWith(fontSize: 20, fontWeight: FontWeight.w800, color: c.text)),
+          const SizedBox(height: 4),
+          Text('Measured just now$took', style: kTabular.copyWith(fontSize: 13, color: c.textMuted)),
+        ]),
+      ),
+      if (notMapped.isNotEmpty) ...[
+        const SizedBox(height: 12),
+        _attention(notMapped.length),
+      ],
+      if (errors.isNotEmpty || unavailable.isNotEmpty) ...[
+        const SizedBox(height: 4),
+        const SectionLabel('Needs attention'),
+        const SizedBox(height: 6),
+        ListBox(children: [
+          for (final v in errors) _errorRow(v),
+          for (final v in unavailable)
+            ValueRow(
+              label: sensorLabel(v.sensCode, v.shortName),
+              sub: 'No value in this test',
+              meta: 'ch ${v.channel}',
+              value: '–',
+              color: c.textMuted,
+            ),
+        ]),
+      ],
+      if (power.isNotEmpty) ...[
+        const SizedBox(height: 4),
+        const SectionLabel('Power'),
+        const SizedBox(height: 6),
+        ListBox(children: [for (final v in power) _row(v, notMapped)]),
+      ],
+      if (readings.isNotEmpty) ...[
+        const SizedBox(height: 4),
+        const SectionLabel('Readings'),
+        const SizedBox(height: 6),
+        ListBox(children: [for (final v in readings) _row(v, notMapped)]),
+      ],
+    ]);
+  }
+
+  Widget _row(SensorMeas v, List<SensorMeas> notMapped) => ValueRow(
+        label: sensorLabel(v.sensCode, v.shortName),
+        sub: notMapped.contains(v) ? 'Not in the sensor map yet' : null,
+        meta: 'ch ${v.channel}',
+        value: formatMeas(v),
+      );
+
+  Widget _errorRow(SensorMeas v) {
+    final c = context.mc;
+    return Container(
+      color: c.errorTint,
+      child: ValueRow(
+        label: '${sensorLabel(v.sensCode, v.shortName)} · error',
+        sub: 'Check the cable and the sensor settings',
+        meta: 'ch ${v.channel}',
+        value: '',
+        color: c.errorInk,
+      ),
+    );
+  }
+
+  Widget _attention(int count) {
+    final c = context.mc;
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(color: c.warmTint, borderRadius: BorderRadius.circular(McRadius.card)),
+      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Container(
+          width: 32,
+          height: 32,
+          decoration: BoxDecoration(color: c.surface, shape: BoxShape.circle),
+          child: Icon(Icons.error_outline, size: 18, color: c.warmIcon),
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text.rich(
+              TextSpan(children: [
+                TextSpan(
+                    text: count == 1 ? '1 value is new. ' : '$count values are new. ',
+                    style: const TextStyle(fontWeight: FontWeight.w700)),
+                const TextSpan(text: 'They are not logged until the sensor map is rebuilt.'),
+              ]),
+              style: TextStyle(fontSize: 14, height: 1.45, color: c.warmInk),
+            ),
+            const SizedBox(height: 8),
+            OutlinedButton(
+              onPressed: _rebuildMap,
+              style: OutlinedButton.styleFrom(
+                foregroundColor: c.warmInk,
+                backgroundColor: c.surface,
+                side: BorderSide(color: c.warmInk.withValues(alpha: 0.3)),
+                minimumSize: const Size(44, 40),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(McRadius.control)),
+                textStyle: const TextStyle(fontFamily: 'Inter', fontSize: 14, fontWeight: FontWeight.w700),
+              ),
+              child: const Text('Rebuild sensor map'),
+            ),
+          ]),
+        ),
+      ]),
+    );
+  }
 }

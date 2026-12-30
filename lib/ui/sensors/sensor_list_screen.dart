@@ -1,8 +1,14 @@
+// FR-03 Sensor list (GET_SENSOR_LIST): the sensors the device logs, as
+// stored in its sensor map. After changing the sensor settings the map has
+// to be rebuilt (button in the top bar), otherwise this list stays as it was.
+
 import 'package:flutter/material.dart';
+
+import '../../app/theme.dart';
 import '../../domain/models/models.dart';
 import '../../domain/station_repository.dart';
 import '../common/common_widgets.dart';
-import '../../app/theme.dart';
+import 'sensor_format.dart';
 import 'sensor_map_flow.dart';
 
 class SensorListScreen extends StatefulWidget {
@@ -14,13 +20,29 @@ class SensorListScreen extends StatefulWidget {
 }
 
 class _SensorListScreenState extends State<SensorListScreen> {
-  List<SensorInfo> _sensors   = [];
-  bool             _isLoading = true;
+  List<SensorInfo>? _sensors;
+  String? _error;
+  bool _isLoading = true;
 
   @override
   void initState() {
     super.initState();
     _loadSensors();
+  }
+
+  Future<void> _loadSensors() async {
+    setState(() {
+      _isLoading = true;
+      _error = null;
+    });
+    try {
+      final sensors = await widget.station.getSensorList();
+      if (mounted) setState(() => _sensors = sensors);
+    } catch (e) {
+      if (mounted) setState(() => _error = '$e');
+    } finally {
+      if (mounted) setState(() => _isLoading = false);
+    }
   }
 
   Future<void> _rebuildMap() async {
@@ -29,249 +51,90 @@ class _SensorListScreenState extends State<SensorListScreen> {
     }
   }
 
-  Future<void> _loadSensors() async {
-    setState(() => _isLoading = true);
-    try {
-      final sensors = await widget.station.getSensorList();
-      if (mounted) setState(() => _sensors = sensors);
-      if (sensors.isEmpty) {
-        showStatus("No sensors found", success: false);
-      }
-    } catch (e) {
-      showStatus("Error: $e", success: false);
-    } finally {
-      if (mounted) setState(() => _isLoading = false);
-    }
-  }
-
-  Widget _buildSectionLabel(String label) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 12, 16, 4),
-      child: Text(
-        label.toUpperCase(),
-        style: TextStyle(
-          fontSize: 9,
-          fontWeight: FontWeight.w700,
-          letterSpacing: 1.2,
-          color: isDark ? kTextMutedDark : kTextMutedLight,
-        ),
-      ),
-    );
-  }
-
-  Widget _buildSensorCard(SensorInfo sensor) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final green  = isDark ? kMetosGreenDark : kMetosGreen;
-
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-        child: Row(
-          children: [
-            // Channel badge
-            Container(
-              width: 42,
-              height: 42,
-              decoration: BoxDecoration(
-                color: isDark ? kBadgeBgDark : kBadgeBgLight,
-                borderRadius: BorderRadius.circular(10),
-              ),
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Text(
-                    "CH",
-                    style: TextStyle(
-                      fontSize: 7,
-                      fontWeight: FontWeight.w700,
-                      color: green,
-                    ),
-                  ),
-                  Text(
-                    "${sensor.channel}",
-                    style: TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w700,
-                      color: green,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(width: 12),
-
-            // Name and attributes
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Text(
-                        sensor.shortName,
-                        style: TextStyle(
-                          fontWeight: FontWeight.w600,
-                          fontSize: 13,
-                          color: isDark
-                              ? kTextPrimaryDark
-                              : kTextPrimaryLight,
-                        ),
-                      ),
-                      if (sensor.isNegative) ...[
-                        const SizedBox(width: 6),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 5, vertical: 1),
-                          decoration: BoxDecoration(
-                            color: Colors.blue.withValues(alpha: 0.1),
-                            borderRadius: BorderRadius.circular(4),
-                            border: Border.all(
-                                color: Colors.blue.withValues(alpha: 0.3)),
-                          ),
-                          child: const Text(
-                            "±",
-                            style: TextStyle(
-                                fontSize: 10, color: Colors.blue),
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
-                  const SizedBox(height: 3),
-                  Text(
-                    sensor.attributes.label,
-                    style: TextStyle(
-                      fontSize: 10,
-                      color: isDark ? kTextMutedDark : kTextMutedLight,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-
-            // Unit and value size
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: [
-                Text(
-                  sensor.unit.isNotEmpty ? sensor.unit : "-",
-                  style: TextStyle(
-                    fontWeight: FontWeight.w700,
-                    fontSize: 13,
-                    color: green,
-                  ),
-                ),
-                const SizedBox(height: 3),
-                Text(
-                  "${sensor.valSize * 8}-bit",
-                  style: TextStyle(
-                    fontSize: 9,
-                    color: isDark ? kTextMutedDark : kTextMutedLight,
-                  ),
-                ),
-              ],
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-
+    final c = context.mc;
+    final list = _sensors;
     return Scaffold(
-      appBar: AppBar(
-        title: Image.asset(
-          kLogoAsset,
-          height: 28,
-        ),
-        iconTheme: IconThemeData(
-            color: isDark ? kMetosGreenDark : Colors.white),
-        actions: [
-          IconButton(
-            icon: Icon(Icons.account_tree_outlined,
-                color: isDark ? kMetosGreenDark : Colors.white),
-            tooltip: "Rebuild sensor map",
+      appBar: McTopBar(
+        leading: const BackPill('Device'),
+        title: 'Sensors',
+        trailing: [
+          if (widget.station.isSimulated) const DemoTag(),
+          BarIconButton(
+            icon: Icons.account_tree_outlined,
+            tooltip: 'Rebuild sensor map',
             onPressed: _isLoading ? null : _rebuildMap,
           ),
-          IconButton(
-            icon: Icon(Icons.refresh,
-                color: isDark ? kMetosGreenDark : Colors.white),
-            tooltip: "Reload",
-            onPressed: _isLoading ? null : _loadSensors,
-          ),
-          Padding(
-            padding: const EdgeInsets.only(right: 12),
-            child: GestureDetector(
-              onTap: () => themeNotifier.toggle(),
-              child: AnimatedSwitcher(
-                duration: const Duration(milliseconds: 300),
-                child: Icon(
-                  isDark ? Icons.light_mode : Icons.dark_mode,
-                  key: ValueKey(isDark),
-                  color: isDark ? kMetosGreenDark : Colors.white,
-                  size: 22,
-                ),
-              ),
-            ),
-          ),
+          BarIconButton(icon: Icons.refresh, tooltip: 'Reload', onPressed: _isLoading ? null : _loadSensors),
         ],
       ),
-      body: _isLoading
-          ? Center(
-              child: CircularProgressIndicator(
-                  color: isDark ? kMetosGreenDark : kMetosGreen))
-          : _sensors.isEmpty
-              ? Center(
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Icon(Icons.sensors_off,
-                          size: 64,
-                          color: isDark
-                              ? kTextMutedDark
-                              : kInactiveLight),
-                      const SizedBox(height: 16),
-                      Text(
-                        "No sensors detected",
-                        style: TextStyle(
-                          fontSize: 16,
-                          color: isDark
-                              ? kTextMutedDark
-                              : kTextMutedLight,
-                        ),
-                      ),
-                      const SizedBox(height: 16),
-                      ElevatedButton.icon(
-                        style: ElevatedButton.styleFrom(
-                            backgroundColor: kMetosGreen),
-                        onPressed: _loadSensors,
-                        icon: const Icon(Icons.refresh,
-                            color: Colors.white),
-                        label: const Text("Retry",
-                            style: TextStyle(color: Colors.white)),
-                      ),
-                    ],
-                  ),
+      body: _isLoading && list == null
+          ? const Center(child: CircularProgressIndicator())
+          : ListView(padding: const EdgeInsets.fromLTRB(16, 8, 16, 24), children: [
+              if (_error != null)
+                StateCard(
+                  tone: Tone.error,
+                  icon: Icons.error_outline,
+                  title: 'Sensor list not received.',
+                  message: _error,
+                  actionLabel: 'Retry',
+                  onAction: _loadSensors,
                 )
-              : Column(
-                  children: [
-                    _buildSectionLabel(
-                        "${_sensors.length} sensor${_sensors.length != 1 ? 's' : ''} detected"),
-                    Expanded(
-                      child: ListView.builder(
-                        padding: const EdgeInsets.only(
-                            top: 4, bottom: 24),
-                        itemCount: _sensors.length,
-                        itemBuilder: (context, index) =>
-                            _buildSensorCard(_sensors[index]),
-                      ),
-                    ),
-                  ],
+              else if (list != null && list.isEmpty)
+                const StateCard(
+                  tone: Tone.neutral,
+                  icon: Icons.sensors_off,
+                  title: 'No sensors in the sensor map.',
+                  message: 'Rebuild the map after connecting sensors.',
+                )
+              else if (list != null) ...[
+                McCard(
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text('${list.length} sensor value${list.length == 1 ? '' : 's'} logged',
+                        style: kTabular.copyWith(fontSize: 20, fontWeight: FontWeight.w800, color: c.text)),
+                    const SizedBox(height: 4),
+                    Text('From the sensor map. Run the sensor test for live values.',
+                        style: TextStyle(fontSize: 13, color: c.textMuted)),
+                  ]),
                 ),
+                const SizedBox(height: 12),
+                ListBox(children: [for (final s in list) _row(s)]),
+              ],
+            ]),
+    );
+  }
+
+  Widget _row(SensorInfo s) {
+    final c = context.mc;
+    final attrs = s.attributes.label;
+    return ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: 52),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+        child: Row(children: [
+          Container(
+            width: 40,
+            height: 40,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(color: c.brandTint, borderRadius: BorderRadius.circular(10)),
+            child: Text('${s.channel}',
+                style: kTabular.copyWith(fontSize: 14, fontWeight: FontWeight.w800, color: c.brandInk)),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(sensorLabel(s.sensCode, s.shortName),
+                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: c.text)),
+              if (attrs.isNotEmpty)
+                Text(attrs.toLowerCase().replaceAll(' ', ' · '),
+                    style: TextStyle(fontSize: 12.5, color: c.textMuted)),
+            ]),
+          ),
+          Text(s.unit.isEmpty ? '–' : s.unit,
+              style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: c.text2)),
+        ]),
+      ),
     );
   }
 }

@@ -39,10 +39,10 @@ class RssiChart extends StatelessWidget {
           window: window,
           minDbm: minDbm,
           maxDbm: maxDbm,
-          line: context.green,
-          dots: context.textMuted,
-          grid: context.border,
-          label: context.textMuted,
+          line: context.mc.brand,
+          dots: context.mc.textTertiary,
+          grid: context.mc.borderSubtle,
+          label: context.mc.textMuted,
         ),
         child: const SizedBox.expand(),
       ),
@@ -67,12 +67,12 @@ class _ChartPainter extends CustomPainter {
     required this.label,
   });
 
-  static const double _left = 34; // space for the dBm labels
+  static const double _left = 38; // space for the dBm labels
 
   @override
   void paint(Canvas canvas, Size size) {
     final w = size.width - _left;
-    final h = size.height - 16; // space for the time label
+    final h = size.height - 18; // space for the time label
     double y(double dbm) => h * (maxDbm - dbm.clamp(minDbm, maxDbm)) / (maxDbm - minDbm);
 
     // Grid every 10 dB, labels every 20 dB.
@@ -82,10 +82,10 @@ class _ChartPainter extends CustomPainter {
     for (var d = maxDbm; d >= minDbm; d -= 10) {
       final yy = y(d);
       canvas.drawLine(Offset(_left, yy), Offset(size.width, yy), gridPaint);
-      if (d.round() % 20 == 0) _text(canvas, '${d.round()}', Offset(0, yy - 6));
+      if (d.round() % 20 == 0) _text(canvas, '${d.round()}', Offset(0, yy - 8));
     }
     _text(canvas, '−${window.inSeconds} s', Offset(_left, h + 2));
-    _text(canvas, 'now', Offset(size.width - 22, h + 2));
+    _text(canvas, 'now', Offset(size.width - 26, h + 2));
 
     if (points.isEmpty) return;
     final end = points.last.time;
@@ -121,7 +121,9 @@ class _ChartPainter extends CustomPainter {
 
   void _text(Canvas canvas, String s, Offset at) {
     final tp = TextPainter(
-      text: TextSpan(text: s, style: TextStyle(fontSize: 9, color: label)),
+      text: TextSpan(
+          text: s,
+          style: TextStyle(fontSize: 12, color: label, fontFeatures: const [FontFeature.tabularFigures()])),
       textDirection: TextDirection.ltr,
     )..layout();
     tp.paint(canvas, at);

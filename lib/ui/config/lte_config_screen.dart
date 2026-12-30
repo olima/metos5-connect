@@ -1,19 +1,25 @@
+// FR-05 Network settings (GET/SET_CONFIG) of the LTE-IoT or WiFi module.
+//
+// Layout: canvas board "Network · WiFi". The WiFi network has a Security
+// choice: "With password" (8–63 characters, checked here before saving) or
+// "Open" (sends an empty password; the firmware joins without one). A device
+// that reports an empty password opens as Open.
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+
+import '../../app/theme.dart';
 import '../../domain/models/models.dart';
 import '../../domain/station_repository.dart';
 import '../common/common_widgets.dart';
-import '../../app/theme.dart';
+
+enum _Server { metos, custom }
 
 class LteConfigScreen extends StatefulWidget {
   final StationRepository station;
-  final ModuleType  moduleType;
+  final ModuleType moduleType;
 
-  const LteConfigScreen({
-    super.key,
-    required this.station,
-    required this.moduleType,
-  });
+  const LteConfigScreen({super.key, required this.station, required this.moduleType});
 
   @override
   State<LteConfigScreen> createState() => _LteConfigScreenState();
@@ -21,604 +27,480 @@ class LteConfigScreen extends StatefulWidget {
 
 class _LteConfigScreenState extends State<LteConfigScreen> {
   LteConfig? _config;
-  bool       _isLoading = true;
-  bool       _isSaving  = false;
+  LteConfig? _loaded;
+  bool _loadedOpen = false;
+  String? _error;
+  bool _isLoading = true;
+  bool _isSaving = false;
   final _formKey = GlobalKey<FormState>();
 
-  // Show LTE-only fields (RAT, SIM, APN, Antenna, Registration Timeout)
-  bool get _isLte  => widget.moduleType == ModuleType.lteIot;
-
-  // Show WiFi-only fields (SSID, Password)
+  bool get _isLte => widget.moduleType == ModuleType.lteIot;
   bool get _isWifi => widget.moduleType == ModuleType.wifi;
 
-  late TextEditingController _customRemoteAddressCtrl;
-  late TextEditingController _customRemotePortCtrl;
-  late TextEditingController _tcpPayloadLimitCtrl;
-  late TextEditingController _apnNameCtrl;
-  late TextEditingController _apnLoginCtrl;
-  late TextEditingController _apnPasswordCtrl;
-  late TextEditingController _registrationTimeoutCtrl;
-  late TextEditingController _wifiSsidCtrl;
-  late TextEditingController _wifiPasswordCtrl;
+  // Editable state
+  _Server _server = _Server.metos;
+  bool _open = false; // WiFi without password
+  bool _showPassword = false;
+
+  final _address = TextEditingController();
+  final _port = TextEditingController();
+  final _payload = TextEditingController();
+  final _apn = TextEditingController();
+  final _apnLogin = TextEditingController();
+  final _apnPassword = TextEditingController();
+  final _regTimeout = TextEditingController();
+  final _ssid = TextEditingController();
+  final _wifiPassword = TextEditingController();
+
+  List<TextEditingController> get _ctrls =>
+      [_address, _port, _payload, _apn, _apnLogin, _apnPassword, _regTimeout, _ssid, _wifiPassword];
 
   @override
   void initState() {
     super.initState();
+    for (final c in _ctrls) {
+      c.addListener(_refresh);
+    }
     _loadConfig();
   }
 
   @override
   void dispose() {
-    if (_config != null) _disposeControllers();
+    for (final c in _ctrls) {
+      c.dispose();
+    }
     super.dispose();
   }
 
-  // The controllers only exist after the first successful load.
-  void _disposeControllers() {
-    _customRemoteAddressCtrl.dispose();
-    _customRemotePortCtrl.dispose();
-    _tcpPayloadLimitCtrl.dispose();
-    _apnNameCtrl.dispose();
-    _apnLoginCtrl.dispose();
-    _apnPasswordCtrl.dispose();
-    _registrationTimeoutCtrl.dispose();
-    _wifiSsidCtrl.dispose();
-    _wifiPasswordCtrl.dispose();
-  }
-
-  void _initControllers(LteConfig config) {
-    _customRemoteAddressCtrl    = TextEditingController(text: config.customRemoteAddress);
-    _customRemotePortCtrl       = TextEditingController(text: config.customRemotePort.toString());
-    _tcpPayloadLimitCtrl        = TextEditingController(text: config.customTcpPayloadLimit.toString());
-    _apnNameCtrl                = TextEditingController(text: config.apnName);
-    _apnLoginCtrl               = TextEditingController(text: config.login);
-    _apnPasswordCtrl            = TextEditingController(text: config.password);
-    _registrationTimeoutCtrl    = TextEditingController(text: config.registrationTimeout.toString());
-    _wifiSsidCtrl               = TextEditingController(text: config.wifiSsid);
-    _wifiPasswordCtrl           = TextEditingController(text: config.wifiPassword);
+  void _refresh() {
+    if (mounted) setState(() {});
   }
 
   Future<void> _loadConfig() async {
-    setState(() => _isLoading = true);
+    setState(() {
+      _isLoading = true;
+      _error = null;
+    });
     try {
-      final config = await widget.station.getConfig();
-      if (_config != null) _disposeControllers(); // reload after save/reset
-      _initControllers(config);
-      if (mounted) setState(() => _config = config);
+      final cfg = await widget.station.getConfig();
+      _address.text = cfg.customRemoteAddress;
+      _port.text = cfg.customRemotePort == 0 ? '' : '${cfg.customRemotePort}';
+      _payload.text = '${cfg.customTcpPayloadLimit}';
+      _apn.text = cfg.apnName;
+      _apnLogin.text = cfg.login;
+      _apnPassword.text = cfg.password;
+      _regTimeout.text = '${cfg.registrationTimeout}';
+      _ssid.text = cfg.wifiSsid;
+      _wifiPassword.text = cfg.wifiPassword;
+      if (mounted) {
+        setState(() {
+          _config = cfg;
+          _loaded = cfg.copy();
+          _server = cfg.customRemoteAddress.isEmpty ? _Server.metos : _Server.custom;
+          _open = cfg.wifiPassword.isEmpty;
+          _loadedOpen = _open;
+        });
+      }
     } catch (e) {
-      showStatus("Error: $e", success: false);
+      if (mounted) setState(() => _error = '$e');
     } finally {
       if (mounted) setState(() => _isLoading = false);
     }
   }
 
-  Future<void> _saveConfig() async {
-    if (!_formKey.currentState!.validate()) return;
-    _formKey.currentState!.save();
+  /// The configuration as it would be saved now.
+  LteConfig? _edited() {
+    final base = _config;
+    if (base == null) return null;
+    final c = base.copy();
+    final custom = _server == _Server.custom;
+    c.customRemoteAddress = custom ? _address.text.trim() : '';
+    c.customRemotePort = custom ? (int.tryParse(_port.text) ?? 0) : 0;
+    c.customTcpPayloadLimit = int.tryParse(_payload.text) ?? base.customTcpPayloadLimit;
+    if (_isLte) {
+      c.apnName = _apn.text.trim();
+      c.login = _apnLogin.text.trim();
+      c.password = _apnPassword.text;
+      c.registrationTimeout = int.tryParse(_regTimeout.text) ?? base.registrationTimeout;
+    }
+    if (_isWifi) {
+      c.wifiSsid = _ssid.text.trim();
+      c.wifiPassword = _open ? '' : _wifiPassword.text;
+    }
+    return c;
+  }
 
-    _config!.customRemoteAddress   = _customRemoteAddressCtrl.text.trim();
-    _config!.customRemotePort      = int.tryParse(_customRemotePortCtrl.text) ?? 0;
-    _config!.customTcpPayloadLimit = int.tryParse(_tcpPayloadLimitCtrl.text) ?? 4200;
-    _config!.apnName               = _apnNameCtrl.text.trim();
-    _config!.login                 = _apnLoginCtrl.text.trim();
-    _config!.password              = _apnPasswordCtrl.text;
-    _config!.registrationTimeout   = int.tryParse(_registrationTimeoutCtrl.text) ?? 240;
-    _config!.wifiSsid              = _wifiSsidCtrl.text.trim();
-    _config!.wifiPassword          = _wifiPasswordCtrl.text;
+  List<String> _changes() {
+    final e = _edited(), l = _loaded;
+    if (e == null || l == null) return const [];
+    return [
+      if (e.wifiSsid != l.wifiSsid) 'network name',
+      if (_open != _loadedOpen) 'security',
+      if (!_open && e.wifiPassword != l.wifiPassword) 'password',
+      if (e.apnName != l.apnName || e.login != l.login || e.password != l.password) 'APN',
+      if (e.rat != l.rat) 'radio',
+      if (e.simSelection != l.simSelection) 'SIM',
+      if (e.antennaSelection != l.antennaSelection) 'antenna',
+      if (e.registrationTimeout != l.registrationTimeout) 'registration time',
+      if (e.customRemoteAddress != l.customRemoteAddress || e.customRemotePort != l.customRemotePort) 'server',
+      if (e.failoverConnection != l.failoverConnection) 'fallback',
+      if (e.dataTransferProtocol != l.dataTransferProtocol) 'protocol',
+      if (e.customTcpPayloadLimit != l.customTcpPayloadLimit) 'payload limit',
+    ];
+  }
 
+  Future<void> _save() async {
+    if (!(_formKey.currentState?.validate() ?? false)) {
+      showStatus('Check the marked fields', success: false);
+      return;
+    }
+    final cfg = _edited();
+    if (cfg == null) return;
     setState(() => _isSaving = true);
     try {
-      await widget.station.setConfig(_config!);
-      showStatus("Configuration saved", success: true);
+      await widget.station.setConfig(cfg);
+      showStatus('Network settings saved');
       await Future.delayed(const Duration(milliseconds: 800));
-      await _loadConfig(); // read back what the station stored
+      await _loadConfig(); // read back what the device stored
     } catch (e) {
-      showStatus("Error: $e", success: false);
+      showStatus('Not saved: $e', success: false);
     } finally {
       if (mounted) setState(() => _isSaving = false);
     }
   }
 
-  Future<void> _resetConfig() async {
-    final confirm = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        title: const Text("Reset Configuration",
-            style: TextStyle(color: Colors.red)),
-        content: const Text(
-            "This will reset all settings to factory defaults. Are you sure?"),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text("Cancel",
-                style: TextStyle(color: Colors.grey)),
-          ),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(backgroundColor: Colors.red),
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text("Reset",
-                style: TextStyle(color: Colors.white)),
-          ),
-        ],
-      ),
-    );
+  // ── Validation ────────────────────────────────────────────────────────────
 
-    if (confirm != true) return;
-    setState(() => _isLoading = true);
-    try {
-      await widget.station.resetConfig();
-      await _loadConfig();
-      showStatus("Configuration reset to defaults", success: true);
-    } catch (e) {
-      if (mounted) setState(() => _isLoading = false);
-      showStatus("Reset failed: $e", success: false);
-    }
+  String? _maxLen(String? v, int max) => (v ?? '').length > max ? 'Up to $max characters' : null;
+
+  String? _validateSsid(String? v) {
+    final t = (v ?? '').trim();
+    if (t.isEmpty) return 'Enter the network name';
+    return _maxLen(t, 32);
   }
 
-  // ── Widgets ───────────────────────────────────────────────────────────────
-
-  Widget _buildSectionLabel(String label, IconData icon) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final green  = isDark ? kMetosGreenDark : kMetosGreen;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 20, 16, 6),
-      child: Row(
-        children: [
-          Icon(icon, size: 14, color: green),
-          const SizedBox(width: 7),
-          Text(
-            label.toUpperCase(),
-            style: TextStyle(
-              fontSize: 9,
-              fontWeight: FontWeight.w700,
-              letterSpacing: 1.2,
-              color: isDark ? kTextMutedDark : kTextMutedLight,
-            ),
-          ),
-        ],
-      ),
-    );
+  // WPA2/WPA3 personal: 8–63 characters, or 64 hexadecimal digits.
+  String? _validateWifiPassword(String? v) {
+    if (_open) return null;
+    final t = v ?? '';
+    if (t.length == 64 && RegExp(r'^[0-9a-fA-F]{64}$').hasMatch(t)) return null;
+    if (t.length < 8) return 'At least 8 characters, or choose Open';
+    if (t.length > 63) return 'Up to 63 characters';
+    return null;
   }
 
-  Widget _buildCard({required List<Widget> children}) {
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-        child: Column(children: children),
-      ),
-    );
+  String? _validateAddress(String? v) {
+    if (_server != _Server.custom) return null;
+    final t = (v ?? '').trim();
+    if (t.isEmpty) return 'Enter the server address';
+    return _maxLen(t, 63);
   }
 
-  Widget _buildDropdown<T>({
-    required String label,
-    required T value,
-    required List<T> items,
-    required String Function(T) itemLabel,
-    required void Function(T?) onChanged,
-    IconData icon = Icons.settings,
-  }) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final green  = isDark ? kMetosGreenDark : kMetosGreen;
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 7),
-      child: DropdownButtonFormField<T>(
-        // initialValue + key: the field follows a changed value (e.g. after reload)
-        key: ValueKey(value),
-        initialValue: value,
-        decoration: InputDecoration(
-          labelText: label,
-          prefixIcon: Icon(icon, color: green, size: 18),
-          border: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(10)),
-          focusedBorder: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(10),
-            borderSide: BorderSide(color: green),
-          ),
-          contentPadding:
-              const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-        ),
-        items: items
-            .map((item) => DropdownMenuItem<T>(
-                  value: item,
-                  child: Text(itemLabel(item),
-                      style: const TextStyle(fontSize: 13)),
-                ))
-            .toList(),
-        onChanged: onChanged,
-      ),
-    );
-  }
-
-  Widget _buildTextField({
-    required String label,
-    required TextEditingController controller,
-    IconData icon = Icons.edit,
-    TextInputType keyboardType = TextInputType.text,
-    bool obscureText = false,
-    String? hint,
-    int? maxLength,
-    List<TextInputFormatter>? inputFormatters,
-  }) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final green  = isDark ? kMetosGreenDark : kMetosGreen;
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 7),
-      child: TextFormField(
-        controller: controller,
-        obscureText: obscureText,
-        keyboardType: keyboardType,
-        maxLength: maxLength,
-        inputFormatters: inputFormatters,
-        style: const TextStyle(fontSize: 13),
-        decoration: InputDecoration(
-          labelText: label,
-          hintText: hint,
-          prefixIcon: Icon(icon, color: green, size: 18),
-          border: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(10)),
-          focusedBorder: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(10),
-            borderSide: BorderSide(color: green),
-          ),
-          counterText: "",
-          contentPadding:
-              const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildSwitch({
-    required String label,
-    required String subtitle,
-    required bool value,
-    required void Function(bool) onChanged,
-    IconData icon = Icons.toggle_on,
-  }) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final green  = isDark ? kMetosGreenDark : kMetosGreen;
-    return SwitchListTile(
-      title: Text(label,
-          style: TextStyle(
-              fontSize: 13,
-              fontWeight: FontWeight.w500,
-              color: isDark ? kTextPrimaryDark : kTextPrimaryLight)),
-      subtitle: Text(subtitle,
-          style: TextStyle(
-              fontSize: 11,
-              color: isDark ? kTextMutedDark : kTextMutedLight)),
-      secondary: Icon(icon, color: green, size: 20),
-      value: value,
-      activeThumbColor: green,
-      onChanged: onChanged,
-      contentPadding: EdgeInsets.zero,
-    );
+  String? _validatePort(String? v) {
+    if (_server != _Server.custom) return null;
+    final p = int.tryParse(v ?? '');
+    if (p == null || p < 1 || p > 65535) return '1 to 65535';
+    return null;
   }
 
   // ── Build ─────────────────────────────────────────────────────────────────
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final green  = isDark ? kMetosGreenDark : kMetosGreen;
-
+    final cfg = _config;
+    final changes = _changes();
     return Scaffold(
-      appBar: AppBar(
-        title: Image.asset(
-          kLogoAsset,
-          height: 28,
-        ),
-        iconTheme: IconThemeData(
-            color: isDark ? kMetosGreenDark : Colors.white),
-        actions: [
-          IconButton(
-            icon: Icon(Icons.refresh,
-                color: isDark ? kMetosGreenDark : Colors.white),
-            tooltip: "Reload",
-            onPressed: _isLoading ? null : _loadConfig,
-          ),
-          IconButton(
-            icon: Icon(Icons.restore,
-                color: isDark ? kMetosGreenDark : Colors.white),
-            tooltip: "Reset to defaults",
-            onPressed: _isLoading || _isSaving ? null : _resetConfig,
-          ),
-          Padding(
-            padding: const EdgeInsets.only(right: 12),
-            child: GestureDetector(
-              onTap: () => themeNotifier.toggle(),
-              child: AnimatedSwitcher(
-                duration: const Duration(milliseconds: 300),
-                child: Icon(
-                  isDark ? Icons.light_mode : Icons.dark_mode,
-                  key: ValueKey(isDark),
-                  color: isDark ? kMetosGreenDark : Colors.white,
-                  size: 22,
-                ),
-              ),
-            ),
+      appBar: McTopBar(
+        leading: const BackPill('Device'),
+        title: 'Network',
+        trailing: [
+          if (widget.station.isSimulated) const DemoTag(),
+          BarIconButton(
+            icon: Icons.refresh,
+            tooltip: 'Read again from the device',
+            onPressed: _isLoading || _isSaving ? null : _loadConfig,
           ),
         ],
       ),
-      body: _isLoading
-          ? Center(
-              child: CircularProgressIndicator(color: green))
-          : _config == null
-              ? Center(
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Icon(Icons.error_outline,
-                          size: 64,
-                          color: isDark
-                              ? kTextMutedDark
-                              : kInactiveLight),
-                      const SizedBox(height: 16),
-                      Text(
-                        "Failed to load configuration",
-                        style: TextStyle(
-                            color: isDark
-                                ? kTextMutedDark
-                                : kTextMutedLight),
-                      ),
-                      const SizedBox(height: 16),
-                      ElevatedButton.icon(
-                        style: ElevatedButton.styleFrom(
-                            backgroundColor: kMetosGreen),
-                        onPressed: _loadConfig,
-                        icon: const Icon(Icons.refresh,
-                            color: Colors.white),
-                        label: const Text("Retry",
-                            style:
-                                TextStyle(color: Colors.white)),
-                      ),
-                    ],
-                  ),
-                )
-              : Form(
-                  key: _formKey,
-                  child: ListView(
-                    padding: const EdgeInsets.only(bottom: 100),
-                    children: [
-                      // ── Connectivity ──────────────────────────
-                      _buildSectionLabel(
-                          "Connectivity",
-                          _isLte ? Icons.cell_tower : Icons.wifi),
-                      _buildCard(children: [
-
-                        // Protocol — both LTE and WiFi
-                        _buildDropdown<LteProtocol>(
-                          label: "Transfer Protocol",
-                          icon: Icons.swap_horiz,
-                          value: _config!.dataTransferProtocol,
-                          items: LteProtocol.values,
-                          itemLabel: (e) => e.label,
-                          onChanged: (v) => setState(
-                              () => _config!.dataTransferProtocol = v!),
-                        ),
-
-                        // Failover — both LTE and WiFi
-                        _buildSwitch(
-                          label: "Failover Connection",
-                          subtitle:
-                              "Fallback to default server if custom fails",
-                          icon: Icons.alt_route,
-                          value: _config!.failoverConnection,
-                          onChanged: (v) => setState(
-                              () => _config!.failoverConnection = v),
-                        ),
-
-                        // LTE-only fields
-                        if (_isLte) ...[
-                          _buildDropdown<LteRat>(
-                            label: "Radio Access Technology",
-                            icon: Icons.signal_cellular_alt,
-                            value: _config!.rat,
-                            items: LteRat.values,
-                            itemLabel: (e) => e.label,
-                            onChanged: (v) =>
-                                setState(() => _config!.rat = v!),
-                          ),
-                          _buildDropdown<LteSim>(
-                            label: "SIM Selection",
-                            icon: Icons.sim_card,
-                            value: _config!.simSelection,
-                            items: LteSim.values,
-                            itemLabel: (e) => e.label,
-                            onChanged: (v) => setState(
-                                () => _config!.simSelection = v!),
-                          ),
-                          _buildDropdown<LteAntenna>(
-                            label: "Antenna",
-                            icon: Icons.settings_input_antenna,
-                            value: _config!.antennaSelection,
-                            items: LteAntenna.values,
-                            itemLabel: (e) => e.label,
-                            onChanged: (v) => setState(
-                                () => _config!.antennaSelection = v!),
-                          ),
-                        ],
-                      ]),
-
-                      // ── Custom Server — both LTE and WiFi ─────
-                      _buildSectionLabel("Custom Server", Icons.dns),
-                      _buildDefaultServerInfo(),
-                      _buildCard(children: [
-                        _buildTextField(
-                          label: "Custom Remote Address",
-                          hint: "upload.fieldclimate.com",
-                          icon: Icons.cloud,
-                          controller: _customRemoteAddressCtrl,
-                          maxLength: 63,
-                        ),
-                        _buildTextField(
-                          label: "Custom Remote Port",
-                          icon: Icons.electrical_services,
-                          controller: _customRemotePortCtrl,
-                          keyboardType: TextInputType.number,
-                          inputFormatters: [
-                            FilteringTextInputFormatter.digitsOnly
-                          ],
-                        ),
-
-                        // TCP payload limit — LTE only
-                        if (_isLte)
-                          _buildTextField(
-                            label: "TCP Payload Limit (bytes)",
-                            icon: Icons.data_usage,
-                            controller: _tcpPayloadLimitCtrl,
-                            keyboardType: TextInputType.number,
-                            inputFormatters: [
-                              FilteringTextInputFormatter.digitsOnly
-                            ],
-                            hint: "1000–4200",
-                          ),
-                      ]),
-
-                      // ── LTE-only: APN settings ─────────────────
-                      if (_isLte) ...[
-                        _buildSectionLabel("APN Settings", Icons.settings_cell),
-                        _buildCard(children: [
-                          _buildTextField(
-                            label: "APN Name",
-                            icon: Icons.dns,
-                            controller: _apnNameCtrl,
-                            maxLength: 63,
-                          ),
-                          _buildTextField(
-                            label: "APN Login",
-                            icon: Icons.person_outline,
-                            controller: _apnLoginCtrl,
-                            maxLength: 24,
-                          ),
-                          _buildTextField(
-                            label: "APN Password",
-                            icon: Icons.lock_outline,
-                            controller: _apnPasswordCtrl,
-                            obscureText: true,
-                            maxLength: 24,
-                          ),
-                          _buildTextField(
-                            label: "Registration Timeout (sec)",
-                            icon: Icons.timer_outlined,
-                            controller: _registrationTimeoutCtrl,
-                            keyboardType: TextInputType.number,
-                            inputFormatters: [
-                              FilteringTextInputFormatter.digitsOnly
-                            ],
-                            hint: "240",
-                          ),
-                        ]),
-                      ],
-
-                      // ── WiFi settings — WiFi only ──────────────
-                      if (_isWifi) ...[
-                        _buildSectionLabel("WiFi", Icons.wifi),
-                        _buildCard(children: [
-                          _buildTextField(
-                            label: "WiFi SSID",
-                            icon: Icons.wifi,
-                            controller: _wifiSsidCtrl,
-                            maxLength: 32,
-                          ),
-                          _buildTextField(
-                            label: "WiFi Password",
-                            icon: Icons.lock_outline,
-                            controller: _wifiPasswordCtrl,
-                            obscureText: true,
-                            maxLength: 64,
-                          ),
-                        ]),
-                      ],
-                    ],
-                  ),
-                ),
-      floatingActionButton: _config == null
+      bottomNavigationBar: cfg == null
           ? null
-          : FloatingActionButton.extended(
-              onPressed: _isSaving ? null : _saveConfig,
-              backgroundColor: _isSaving ? Colors.grey : kMetosGreen,
-              icon: _isSaving
-                  ? const SizedBox(
-                      width: 18,
-                      height: 18,
-                      child: CircularProgressIndicator(
-                          strokeWidth: 2, color: Colors.white))
-                  : const Icon(Icons.save, color: Colors.white),
-              label: Text(
-                _isSaving ? "SAVING..." : "SAVE",
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontWeight: FontWeight.bold,
-                  letterSpacing: 1.5,
-                ),
-              ),
+          : SaveDock(
+              title: changes.isEmpty
+                  ? 'No changes'
+                  : '${changes.length} change${changes.length == 1 ? '' : 's'} · ${changes.take(2).join(', ')}'
+                      '${changes.length > 2 ? '…' : ''}',
+              subtitle: changes.isEmpty ? 'Read from the device' : 'Used from the next upload on',
+              onPressed: changes.isEmpty || _isSaving ? null : _save,
+              busy: _isSaving,
             ),
-      floatingActionButtonLocation:
-          FloatingActionButtonLocation.centerFloat,
+      body: _isLoading && cfg == null
+          ? const Center(child: CircularProgressIndicator())
+          : cfg == null
+              ? ListView(padding: const EdgeInsets.all(16), children: [
+                  StateCard(
+                    tone: Tone.error,
+                    icon: Icons.error_outline,
+                    title: 'Network settings not received.',
+                    message: _error,
+                    actionLabel: 'Retry',
+                    onAction: _loadConfig,
+                  ),
+                ])
+              : Form(key: _formKey, child: _form(cfg)),
     );
   }
 
-  Widget _buildDefaultServerInfo() {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final green  = isDark ? kMetosGreenDark : kMetosGreen;
+  Widget _form(LteConfig cfg) {
+    final c = context.mc;
+    // A plain scroll view, not a lazy ListView: the form validates only the
+    // fields that are built.
+    return SingleChildScrollView(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      McCard(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+        child: Row(children: [
+          Container(
+            width: 40,
+            height: 40,
+            decoration: BoxDecoration(color: c.waterTint, borderRadius: BorderRadius.circular(12)),
+            child: Icon(widget.moduleType.icon, color: c.waterInk),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(widget.moduleType.uiLabel,
+                  style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: c.text)),
+              Text('Read from the device just now', style: TextStyle(fontSize: 13, color: c.textMuted)),
+            ]),
+          ),
+        ]),
+      ),
+      if (_isWifi) ..._wifiSection(),
+      if (_isLte) ..._lteSection(cfg),
+      ..._serverSection(cfg),
+    ]),
+    );
+  }
 
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
-      child: Container(
-        width: double.infinity,
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-        decoration: BoxDecoration(
-          color: green.withValues(alpha: 0.07),
-          borderRadius: BorderRadius.circular(10),
-          border: Border.all(color: green.withValues(alpha: 0.2), width: 0.5),
+  Widget _box(List<Widget> children) {
+    final c = context.mc;
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: c.surface,
+        borderRadius: BorderRadius.circular(McRadius.list),
+        border: Border.all(color: c.border),
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        for (var i = 0; i < children.length; i++) ...[if (i > 0) const SizedBox(height: 12), children[i]],
+      ]),
+    );
+  }
+
+  Widget _label(String text) =>
+      Text(text, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: context.mc.text2));
+
+  List<Widget> _wifiSection() {
+    final c = context.mc;
+    return [
+      const SizedBox(height: 4),
+      const SectionLabel('WiFi network'),
+      const SizedBox(height: 6),
+      _box([
+        TextFormField(
+          controller: _ssid,
+          decoration: const InputDecoration(labelText: 'Network name (SSID)'),
+          validator: _validateSsid,
+          textInputAction: TextInputAction.next,
         ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              "DEFAULT SERVER",
-              style: TextStyle(
-                fontSize: 8,
-                fontWeight: FontWeight.w700,
-                letterSpacing: 1.2,
-                color: green.withValues(alpha: 0.7),
+        Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          _label('Security'),
+          const SizedBox(height: 6),
+          McSegmented<bool>(
+            semanticLabel: 'Security',
+            options: const [(false, 'With password'), (true, 'Open')],
+            selected: _open,
+            onChanged: (v) => setState(() => _open = v),
+          ),
+        ]),
+        if (!_open)
+          TextFormField(
+            controller: _wifiPassword,
+            obscureText: !_showPassword,
+            enableSuggestions: false,
+            autocorrect: false,
+            validator: _validateWifiPassword,
+            decoration: InputDecoration(
+              labelText: 'Password',
+              suffixIcon: IconButton(
+                tooltip: _showPassword ? 'Hide password' : 'Show password',
+                icon: Icon(_showPassword ? Icons.visibility_off_outlined : Icons.visibility_outlined),
+                onPressed: () => setState(() => _showPassword = !_showPassword),
               ),
             ),
-            const SizedBox(height: 5),
-            Row(
-              children: [
-                Icon(Icons.cloud_outlined, size: 13, color: green),
-                const SizedBox(width: 6),
-                Text(
-                  "upload.fieldclimate.com",
-                  style: TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w600,
-                    color: isDark ? kTextPrimaryDark : kTextPrimaryLight,
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 3),
-            Row(
-              children: [
-                Icon(Icons.electrical_services, size: 13, color: green),
-                const SizedBox(width: 6),
-                Text(
-                  "Port 44441",
-                  style: TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w600,
-                    color: isDark ? kTextPrimaryDark : kTextPrimaryLight,
-                  ),
-                ),
-              ],
-            ),
-          ],
+          ),
+        Text(
+          _open
+              ? 'No password: anyone nearby can join such a network.'
+              : '8 to 63 characters, as set on the router.',
+          style: TextStyle(fontSize: 12.5, height: 1.45, color: c.textMuted),
         ),
-      ),
+      ]),
+    ];
+  }
+
+  List<Widget> _lteSection(LteConfig cfg) {
+    final l = _loaded ?? cfg;
+    return [
+      const SizedBox(height: 4),
+      const SectionLabel('Mobile network'),
+      const SizedBox(height: 6),
+      _box([
+        TextFormField(
+          controller: _apn,
+          decoration: const InputDecoration(labelText: 'APN', helperText: 'From the SIM provider, e.g. iot.1nce.net'),
+          validator: (v) => _maxLen(v, 63),
+        ),
+        Row(children: [
+          Expanded(
+            child: TextFormField(
+              controller: _apnLogin,
+              decoration: const InputDecoration(labelText: 'APN login'),
+              validator: (v) => _maxLen(v, 24),
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: TextFormField(
+              controller: _apnPassword,
+              obscureText: true,
+              decoration: const InputDecoration(labelText: 'APN password'),
+              validator: (v) => _maxLen(v, 24),
+            ),
+          ),
+        ]),
+      ]),
+      const SizedBox(height: 12),
+      ListBox(children: [
+        SelectRow(
+          label: 'Radio',
+          value: cfg.rat.label,
+          changed: cfg.rat != l.rat,
+          onTap: () async {
+            final v = await pickOption<LteRat>(context,
+                title: 'Radio access technology',
+                options: [for (final r in LteRat.values) (r, r.label)],
+                selected: cfg.rat);
+            if (v != null && mounted) setState(() => cfg.rat = v);
+          },
+        ),
+        _segRow('SIM', [for (final s in LteSim.values) (s, s.label)], cfg.simSelection,
+            (v) => setState(() => cfg.simSelection = v)),
+        _segRow('Antenna', [for (final a in LteAntenna.values) (a, a.label)], cfg.antennaSelection,
+            (v) => setState(() => cfg.antennaSelection = v)),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(14, 10, 14, 12),
+          child: TextFormField(
+            controller: _regTimeout,
+            keyboardType: TextInputType.number,
+            inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+            style: kTabular,
+            decoration: const InputDecoration(labelText: 'Registration timeout', suffixText: 's'),
+          ),
+        ),
+      ]),
+    ];
+  }
+
+  Widget _segRow<T>(String label, List<(T, String)> options, T value, ValueChanged<T> onChanged) {
+    final c = context.mc;
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+      child: Row(children: [
+        Expanded(child: Text(label, style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: c.text))),
+        SizedBox(
+          width: 180,
+          child: McSegmented<T>(height: 40, semanticLabel: label, options: options, selected: value, onChanged: onChanged),
+        ),
+      ]),
     );
+  }
+
+  List<Widget> _serverSection(LteConfig cfg) {
+    final c = context.mc;
+    final custom = _server == _Server.custom;
+    return [
+      const SizedBox(height: 4),
+      const SectionLabel('Server'),
+      const SizedBox(height: 6),
+      _box([
+        McSegmented<_Server>(
+          semanticLabel: 'Server',
+          options: const [(_Server.metos, 'METOS (default)'), (_Server.custom, 'Custom')],
+          selected: _server,
+          onChanged: (v) => setState(() => _server = v),
+        ),
+        Text(
+          custom
+              ? 'The device sends its data to this server instead of FieldClimate.'
+              : 'Data goes to FieldClimate. Choose Custom only for a server of your own.',
+          style: TextStyle(fontSize: 13, height: 1.45, color: c.text2),
+        ),
+        if (custom) ...[
+          TextFormField(
+            controller: _address,
+            keyboardType: TextInputType.url,
+            autocorrect: false,
+            decoration: const InputDecoration(labelText: 'Server address'),
+            validator: _validateAddress,
+          ),
+          TextFormField(
+            controller: _port,
+            keyboardType: TextInputType.number,
+            inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+            style: kTabular,
+            decoration: const InputDecoration(labelText: 'Port'),
+            validator: _validatePort,
+          ),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: Text('Fall back to METOS',
+                style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: c.text)),
+            subtitle: Text('If the custom server cannot be reached',
+                style: TextStyle(fontSize: 13, color: c.textMuted)),
+            value: cfg.failoverConnection,
+            onChanged: (v) => setState(() => cfg.failoverConnection = v),
+          ),
+        ],
+        Divider(height: 1, color: c.borderSubtle),
+        Row(children: [
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text('Protocol', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: c.text)),
+              Text('How the device sends its data', style: TextStyle(fontSize: 12.5, color: c.textMuted)),
+            ]),
+          ),
+          SizedBox(
+            width: 132,
+            child: McSegmented<LteProtocol>(
+              height: 40,
+              semanticLabel: 'Protocol',
+              options: [for (final p in LteProtocol.values) (p, p.label)],
+              selected: cfg.dataTransferProtocol,
+              onChanged: (v) => setState(() => cfg.dataTransferProtocol = v),
+            ),
+          ),
+        ]),
+        if (cfg.dataTransferProtocol == LteProtocol.tcp && custom)
+          TextFormField(
+            controller: _payload,
+            keyboardType: TextInputType.number,
+            inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+            style: kTabular,
+            decoration: const InputDecoration(labelText: 'TCP payload limit', suffixText: 'bytes'),
+          ),
+      ]),
+    ];
   }
 }
