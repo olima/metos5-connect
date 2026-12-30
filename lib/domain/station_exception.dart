@@ -26,5 +26,5 @@ class StationUnsupportedException extends StationException {
 
 /// The station is not connected (anymore).
 class StationNotConnectedException extends StationException {
-  const StationNotConnectedException([super.message = 'Station not connected']);
+  const StationNotConnectedException([super.message = 'Device not connected']);
 }

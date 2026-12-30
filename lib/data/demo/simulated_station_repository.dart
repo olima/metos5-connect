@@ -54,7 +54,9 @@ class SimulatedStationRepository implements StationRepository {
   LinkState get currentLinkState => _current;
 
   @override
-  LinkInfo get linkInfo => _info;
+  LinkInfo get linkInfo => _current.isReady
+      ? _info.copyWith(lastAnswer: DateTime.now(), lastRoundTrip: latency * 1.1)
+      : _info;
 
   void _emit(LinkState s) {
     _current = s;
@@ -83,7 +85,8 @@ class SimulatedStationRepository implements StationRepository {
     _emit(LinkState(LinkPhase.preparing, attempt: 2, elapsed: sw.elapsed));
     await _delay(connectStep * 0.6);
     if (_cancelled) return;
-    _info = LinkInfo(mtu: 247, chunkSize: 214, connectTime: sw.elapsed, connectAttempts: 2);
+    _info = LinkInfo(
+        mtu: 247, chunkSize: 214, connectTime: sw.elapsed, connectAttempts: 2, connectedAt: DateTime.now());
     _emit(LinkState(LinkPhase.ready, attempt: 2, elapsed: sw.elapsed));
   }
 
@@ -203,7 +206,7 @@ class SimulatedStationRepository implements StationRepository {
   Future<void> reboot() async {
     _requireReady();
     await _delay();
-    _emit(const LinkState(LinkPhase.disconnected, message: 'The station is restarting.'));
+    _emit(const LinkState(LinkPhase.disconnected, message: 'The device is restarting.'));
   }
 
   @override

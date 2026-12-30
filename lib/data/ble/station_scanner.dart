@@ -1,10 +1,12 @@
 // BLE scan for nearby devices.
 //
-// Build-time switch (ADR-0003): the store release only lists METOS stations,
-// the portfolio/test build lists every BLE device so the signal analyzer can
-// also be tried with other devices.
-//   flutter run                                 -> all devices (default)
-//   flutter build apk --dart-define=METOS_ONLY=true  -> METOS stations only
+// Every build lists all BLE devices: METOS devices as cards, the others
+// folded in one row at the end of the list (decision of 29 Dec 2026, which
+// replaces the METOS-only store build of ADR-0003). The others are useful
+// for the signal analyzer.
+//
+// `--dart-define=METOS_ONLY=true` still hides the others (and filters in the
+// OS), e.g. for a locked-down company build.
 
 import 'dart:async';
 
@@ -39,6 +41,7 @@ class StationScanner {
   bool metosOnly;
 
   StationScanner({this.metosOnly = kMetosOnlyBuild});
+
 
   bool get isScanning => _scanning;
 

@@ -40,6 +40,13 @@ class MetosLink {
   /// Requests that needed at least one retry (statistics for the test report).
   int retryCount = 0;
 
+  /// Requests sent on this link.
+  int requestCount = 0;
+
+  /// Round trip of the last short request (slow ones like the sensor test,
+  /// which measure first, are not counted).
+  Duration? lastRoundTrip;
+
   /// Time of the last valid frame received from the station. The firmware
   /// disconnects after 120 s without a valid frame from the app.
   DateTime lastActivity = DateTime.now();
@@ -96,11 +103,15 @@ class MetosLink {
       Duration responseTimeout,
       int retries,
       bool retryOnResponseTimeout) async {
+    requestCount++;
     for (var attempt = 0;; attempt++) {
       if (_closed) throw const StationNotConnectedException();
       try {
-        return await _once(cmd, response, payload ?? Uint8List(0), ackTimeout,
+        final sw = Stopwatch()..start();
+        final result = await _once(cmd, response, payload ?? Uint8List(0), ackTimeout,
             responseTimeout);
+        if (responseTimeout <= const Duration(seconds: 10)) lastRoundTrip = sw.elapsed;
+        return result;
       } on _ResponseTimeout catch (e) {
         if (!retryOnResponseTimeout || attempt >= retries) {
           throw StationTimeoutException(e.message);

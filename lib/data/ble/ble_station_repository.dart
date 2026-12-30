@@ -59,7 +59,12 @@ class BleStationRepository implements StationRepository {
   LinkState get currentLinkState => _current;
 
   @override
-  LinkInfo get linkInfo => _info.copyWith(retries: _link?.retryCount ?? 0);
+  LinkInfo get linkInfo => _info.copyWith(
+        retries: _link?.retryCount ?? 0,
+        requests: _link?.requestCount ?? 0,
+        lastAnswer: _link?.lastActivity,
+        lastRoundTrip: _link?.lastRoundTrip,
+      );
 
   void _emit(LinkState s) {
     _current = s;
@@ -105,7 +110,7 @@ class BleStationRepository implements StationRepository {
           if (cancelled()) return;
           if (sw.elapsed + retryPause >= connectDeadline) {
             throw StationTimeoutException(
-                'Station not reachable after ${sw.elapsed.inSeconds} s '
+                'Device not reachable after ${sw.elapsed.inSeconds} s '
                 '($attempt attempts). Move closer and try again.');
           }
           await Future<void>.delayed(retryPause);
@@ -143,7 +148,11 @@ class BleStationRepository implements StationRepository {
       _connSub = _device.connectionStream.listen(_onConnectionChanged);
 
       _info = LinkInfo(
-          mtu: mtu, chunkSize: chunk, connectTime: sw.elapsed, connectAttempts: attempt);
+          mtu: mtu,
+          chunkSize: chunk,
+          connectTime: sw.elapsed,
+          connectAttempts: attempt,
+          connectedAt: DateTime.now());
       _emit(LinkState(LinkPhase.ready, attempt: attempt, elapsed: sw.elapsed));
       _log('ready after ${sw.elapsedMilliseconds} ms, MTU $mtu, chunk $chunk');
     } on StationException catch (e) {
@@ -170,7 +179,7 @@ class BleStationRepository implements StationRepository {
           ? null
           // The firmware closes the link after 120 s without a valid frame.
           : (idle != null && idle.inSeconds >= 110
-              ? 'The station closed the connection after 2 minutes without activity.'
+              ? 'The device closed the connection after 2 minutes without activity.'
               : 'Connection lost.'),
     ));
   }
@@ -219,7 +228,7 @@ class BleStationRepository implements StationRepository {
     try {
       return parse();
     } on FormatException catch (e) {
-      throw StationException('Invalid $what from station: ${e.message}');
+      throw StationException('Invalid $what from the device: ${e.message}');
     }
   }
 
@@ -288,8 +297,8 @@ class BleStationRepository implements StationRepository {
     } on StationRejectedException catch (e) {
       if (e.errorCode != MetosError.invalidCmd) rethrow;
       throw const StationUnsupportedException(
-          'This station firmware cannot rebuild the sensor map over Bluetooth. '
-          'Restart the station, or use option 8 in the service terminal.');
+          'This device firmware cannot rebuild the sensor map over Bluetooth. '
+          'Restart the device, or use option 8 in the service terminal.');
     }
     return _parse('sensor map result', () => SensorMapResult.fromBytes(p));
   }
@@ -327,12 +336,3 @@ class BleStationRepository implements StationRepository {
   }
 }
 
-extension on LinkInfo {
-  LinkInfo copyWith({int? retries}) => LinkInfo(
-        mtu: mtu,
-        chunkSize: chunkSize,
-        connectTime: connectTime,
-        connectAttempts: connectAttempts,
-        retries: retries ?? this.retries,
-      );
-}

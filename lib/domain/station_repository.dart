@@ -45,7 +45,21 @@ class LinkInfo {
   final int? chunkSize;
   final Duration? connectTime;
   final int connectAttempts;
+
+  /// Requests that needed at least one retry.
   final int retries;
+
+  /// Requests sent on this connection.
+  final int requests;
+
+  /// When the link became ready.
+  final DateTime? connectedAt;
+
+  /// Last valid frame received from the device.
+  final DateTime? lastAnswer;
+
+  /// Round trip of the last short request (write until the answer).
+  final Duration? lastRoundTrip;
 
   const LinkInfo({
     this.mtu,
@@ -53,7 +67,23 @@ class LinkInfo {
     this.connectTime,
     this.connectAttempts = 0,
     this.retries = 0,
+    this.requests = 0,
+    this.connectedAt,
+    this.lastAnswer,
+    this.lastRoundTrip,
   });
+
+  LinkInfo copyWith({int? retries, int? requests, DateTime? lastAnswer, Duration? lastRoundTrip}) => LinkInfo(
+        mtu: mtu,
+        chunkSize: chunkSize,
+        connectTime: connectTime,
+        connectAttempts: connectAttempts,
+        retries: retries ?? this.retries,
+        requests: requests ?? this.requests,
+        connectedAt: connectedAt,
+        lastAnswer: lastAnswer ?? this.lastAnswer,
+        lastRoundTrip: lastRoundTrip ?? this.lastRoundTrip,
+      );
 }
 
 abstract class StationRepository {
