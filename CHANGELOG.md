@@ -4,8 +4,24 @@ All notable changes to METOS 5 Connect. The format follows [Keep a Changelog](ht
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-30
+
+New user interface based on the METOS mobile design language. [Release notes](docs/04-Releases/v0.3.0/README.md)
+
+### Added
+- Radar view of the scan with the estimated distance of each device.
+- Design tokens for light and dark mode, bundled Inter font and shared widgets (ADR-0006).
+- "Copy details for support" in the device info.
+- WiFi security choice (with password or open) with a check of the password length.
+- UI design documentation with prototypes of all screens.
+
 ### Changed
-- New UI based on the METOS mobile design language: Inter font, design tokens for light and dark mode, floating top bar, cards and lists.
+- All screens rebuilt; one main action per screen, one style for empty and error states.
+- The scan lists other Bluetooth devices in every build, folded in one row (ADR-0003, requirements v1.3).
+- Visible texts say "device" instead of "station".
+
+### Fixed
+- IDs and values without spaces no longer break in the middle.
 
 ## [0.2.0] - 2026-12-29
 
@@ -24,5 +40,6 @@ First version tested end to end on a METOS 5 device. [Release notes](docs/04-Rel
 - CI pinned to Flutter 3.41.4.
 - Requirements v1.2: FR-11 proximity classes, NFR-02 connection target and NFR-09 test points refined with the field tests.
 
-[Unreleased]: https://github.com/olima/metos5-connect/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/olima/metos5-connect/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/olima/metos5-connect/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/olima/metos5-connect/releases/tag/v0.2.0

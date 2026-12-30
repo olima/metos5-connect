@@ -31,3 +31,7 @@ flutter build apk --release --dart-define=METOS_ONLY=true   # store build
 
 - The portfolio .apk is built without the define (all devices).
 - The CI pipeline runs the tests once; the filter logic is a pure function and covered by unit tests.
+
+## Amendment (29 Dec 2026)
+
+After the UI review the store build also lists other Bluetooth devices, folded in one row at the end of the scan list, so the signal analyzer can be used with them in the field. The `METOS_ONLY` define stays available for a locked-down build and keeps the OS-level name filter.
