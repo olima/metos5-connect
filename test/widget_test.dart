@@ -1,4 +1,4 @@
-// Signal analyzer with the demo station: readings arrive once per second and
+// Signal analyzer with the demo device: readings arrive once per second and
 // a distance estimate is shown.
 
 import 'package:flutter/material.dart';
@@ -25,7 +25,7 @@ void main() {
       await tester.pump(const Duration(seconds: 1));
       await tester.pump(const Duration(milliseconds: 50)); // simulated RSSI read
     }
-    expect(find.text('Estimated distance'), findsOneWidget);
+    expect(find.textContaining('Estimated distance'), findsOneWidget);
     expect(find.textContaining('≈ '), findsOneWidget);
 
     await tester.pumpWidget(const SizedBox());

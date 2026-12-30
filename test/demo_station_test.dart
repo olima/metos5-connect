@@ -78,7 +78,7 @@ void main() {
     });
   });
 
-  testWidgets('station screen connects to the demo station and opens station info',
+  testWidgets('device screen connects to the demo device and opens device info',
       (tester) async {
     SharedPreferences.setMockInitialValues({});
     final repo = SimulatedStationRepository(seed: 2, latency: const Duration(milliseconds: 10));
@@ -87,17 +87,18 @@ void main() {
       home: StationScreen(station: repo),
     ));
 
-    expect(find.textContaining('Waiting for the station'), findsOneWidget);
+    expect(find.text('Connecting…'), findsOneWidget);
     await tester.pump(const Duration(seconds: 4)); // demo connect takes ~3.1 s
     await tester.pump(const Duration(milliseconds: 100));
-    expect(find.text('Connected'), findsOneWidget);
-    expect(find.text('LTE configuration'), findsOneWidget);
+    expect(find.text('Connected · ready'), findsOneWidget);
+    expect(find.text('Run sensor test'), findsOneWidget);
+    expect(find.text('Network'), findsOneWidget);
 
-    await tester.tap(find.text('Station info'));
+    await tester.tap(find.text('Device info'));
     await tester.pump(); // push route
     await tester.pump(const Duration(milliseconds: 500)); // animation + latency
     await tester.pump(const Duration(milliseconds: 500));
-    expect(find.text('S/N: 05000107'), findsOneWidget);
+    expect(find.text('05000107'), findsOneWidget);
     expect(find.text('v2.09'), findsOneWidget);
 
     // Unmount and let the remaining timers run out.
